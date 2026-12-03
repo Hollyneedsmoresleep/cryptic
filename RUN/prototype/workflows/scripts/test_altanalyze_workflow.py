@@ -174,8 +174,11 @@ class ValidateAltAnalyzeOutputsTests(unittest.TestCase):
             alternative / "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt"
         )
         events.write_text(
-            "UID\tdPSI\tadjp\tEventAnnotation\n"
-            "ENSG00000000457:E12.1-E13.1|x\t0.25\t0.01\tcassette-exon\n"
+            "UID\tdPSI\tadjp\tEventAnnotation\t"
+            + "\t".join(sample_names)
+            + "\n"
+            "ENSG00000000457:E12.1-E13.1|x\t0.25\t0.01\tcassette-exon\t"
+            "0.8\t0.2\t0.7\t0.3\n"
         )
         return output_dir
 
@@ -206,6 +209,104 @@ class ValidateAltAnalyzeOutputsTests(unittest.TestCase):
             self.assertEqual(qc["sample_count"], 4)
             self.assertEqual(qc["junction_rows"], 1)
             self.assertEqual(qc["event_rows"], 1)
+
+    def test_rejects_event_table_missing_expected_sample_column(self):
+        """Catch event output that silently drops one expected sample."""
+        self.assertTrue(VALIDATE_SCRIPT.is_file(), f"missing {VALIDATE_SCRIPT}")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output_dir = self.build_outputs(root)
+            event_table = (
+                output_dir
+                / "altanalyze_output"
+                / "AltResults"
+                / "AlternativeOutput"
+                / "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt"
+            )
+            sample_names = [f"{row['sample']}.bed" for row in SAMPLES]
+            event_table.write_text(
+                "UID\tdPSI\tadjp\tEventAnnotation\t"
+                + "\t".join(sample_names[:3])
+                + "\n"
+                "GENE1:event-1\t0.25\t0.01\tcassette-exon\t0.8\t0.2\t0.7\n"
+            )
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(VALIDATE_SCRIPT),
+                    "--output-dir",
+                    str(output_dir),
+                    "--expected-samples",
+                    "4",
+                    "--qc-out",
+                    str(output_dir / "altanalyze_qc.json"),
+                ],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("missing sample columns", result.stderr)
+
+    def test_accepts_native_altanalyze_sample_order_and_event_columns(self):
+        """Catch rejection of valid native output whose samples are permuted."""
+        self.assertTrue(VALIDATE_SCRIPT.is_file(), f"missing {VALIDATE_SCRIPT}")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            output_dir = self.build_outputs(root)
+            expression = output_dir / "altanalyze_output" / "ExpressionInput"
+            alternative = (
+                output_dir
+                / "altanalyze_output"
+                / "AltResults"
+                / "AlternativeOutput"
+            )
+            sample_names = [f"{row['sample']}.bed" for row in SAMPLES]
+            native_order = [
+                sample_names[0],
+                sample_names[3],
+                sample_names[1],
+                sample_names[2],
+            ]
+            (expression / "counts.original.pruned.txt").write_text(
+                "UID\t" + "\t".join(native_order) + "\n"
+                "ENSG00000000457:E12.1-E13.1\t58\t92\t66\t71\n"
+            )
+            (
+                alternative
+                / "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt"
+            ).write_text(
+                "Symbol\tDescription\tExamined-Junction\t"
+                "Background-Major-Junction\tAltExons\tProteinPredictions\t"
+                "dPSI\tClusterID\tUID\tCoordinates\tEventAnnotation\t"
+                + "\t".join(native_order)
+                + "\n"
+                "GENE1\tdescription\tjunction-a\tjunction-b\texon-a\t"
+                "protein-change\t0.25\tcluster-1\tGENE1:event-1\tchr1:1-2\t"
+                "cassette-exon\t0.8\t0.2\t0.3\t0.7\n"
+            )
+            qc_out = output_dir / "altanalyze_qc.json"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(VALIDATE_SCRIPT),
+                    "--output-dir",
+                    str(output_dir),
+                    "--expected-samples",
+                    "4",
+                    "--qc-out",
+                    str(qc_out),
+                ],
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            qc = json.loads(qc_out.read_text())
+            self.assertEqual(qc["status"], "PASS")
+            self.assertEqual(qc["sample_count"], 4)
 
     def test_rejects_missing_event_table(self):
         self.assertTrue(VALIDATE_SCRIPT.is_file(), f"missing {VALIDATE_SCRIPT}")
@@ -269,6 +370,97 @@ class AltAnalyzeSyqadaConfigurationTests(unittest.TestCase):
 
 
 class RunAltAnalyzeSplicingTests(unittest.TestCase):
+    def test_reuses_complete_outputs_without_rerunning_altanalyze(self):
+        """Catch retries that overwrite or rerun an already complete analysis."""
+        self.assertTrue(RUN_SCRIPT.is_file(), f"missing {RUN_SCRIPT}")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "star"
+            output_dir = root / "output"
+            runtime_dir = root / "runtime"
+            sample_file = root / "samples.tsv"
+            image = root / "altanalyze.sif"
+            fake_bin = root / "fake-bin"
+            invoked = root / "apptainer-invoked"
+            input_dir.mkdir()
+            output_dir.mkdir()
+            fake_bin.mkdir()
+            image.write_text("image\n")
+            write_samples(sample_file)
+
+            expected_groups = "".join(
+                f"{row['sample']}.bed\t{row['group_id']}\t{row['group']}\n"
+                for row in SAMPLES
+            )
+            (output_dir / "expected_groups.original.txt").write_text(expected_groups)
+            expression = output_dir / "altanalyze_output" / "ExpressionInput"
+            alternative = (
+                output_dir
+                / "altanalyze_output"
+                / "AltResults"
+                / "AlternativeOutput"
+            )
+            expression.mkdir(parents=True)
+            alternative.mkdir(parents=True)
+            (expression / "groups.original.txt").write_text(expected_groups)
+            sample_names = [f"{row['sample']}.bed" for row in SAMPLES]
+            native_order = [
+                sample_names[0],
+                sample_names[3],
+                sample_names[1],
+                sample_names[2],
+            ]
+            (expression / "counts.original.pruned.txt").write_text(
+                "UID\t" + "\t".join(native_order) + "\n"
+                "ENSG00000000457:E12.1-E13.1\t58\t92\t66\t71\n"
+            )
+            (
+                alternative
+                / "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt"
+            ).write_text(
+                "Symbol\tDescription\tExamined-Junction\t"
+                "Background-Major-Junction\tAltExons\tProteinPredictions\t"
+                "dPSI\tClusterID\tUID\tCoordinates\tEventAnnotation\t"
+                + "\t".join(native_order)
+                + "\n"
+                "GENE1\tdescription\tjunction-a\tjunction-b\texon-a\t"
+                "protein-change\t0.25\tcluster-1\tGENE1:event-1\tchr1:1-2\t"
+                "cassette-exon\t0.8\t0.2\t0.3\t0.7\n"
+            )
+
+            fake_samtools = fake_bin / "samtools"
+            fake_samtools.write_text("#!/usr/bin/env bash\nexit 91\n")
+            fake_samtools.chmod(0o755)
+            fake_apptainer = fake_bin / "apptainer"
+            fake_apptainer.write_text(
+                f"#!/usr/bin/env bash\ntouch {invoked}\nexit 91\n"
+            )
+            fake_apptainer.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env['PATH']}"
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(RUN_SCRIPT),
+                    str(input_dir),
+                    str(output_dir),
+                    str(sample_file),
+                    str(runtime_dir),
+                    str(image),
+                    "4",
+                ],
+                cwd=root,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(invoked.exists(), "AltAnalyze was invoked during resume")
+            qc = json.loads((output_dir / "altanalyze_qc.json").read_text())
+            self.assertEqual(qc["status"], "PASS")
+
     def test_canonicalizes_syqada_relative_paths_before_apptainer_bind(self):
         self.assertTrue(RUN_SCRIPT.is_file(), f"missing {RUN_SCRIPT}")
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -328,8 +520,11 @@ sample_names = [line.split("\\t", 1)[0] for line in groups.splitlines()]
     "ENSG00000000457:E12.1-E13.1\\t58\\t66\\t71\\t92\\n"
 )
 (events / "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt").write_text(
-    "UID\\tdPSI\\tadjp\\tEventAnnotation\\n"
-    "ENSG00000000457:E12.1-E13.1|x\\t0.25\\t0.01\\tcassette-exon\\n"
+    "UID\\tdPSI\\tadjp\\tEventAnnotation\\t"
+    + "\\t".join(sample_names)
+    + "\\n"
+    "ENSG00000000457:E12.1-E13.1|x\\t0.25\\t0.01\\tcassette-exon\\t"
+    "0.8\\t0.2\\t0.7\\t0.3\\n"
 )
 """
             )

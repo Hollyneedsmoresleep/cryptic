@@ -30,14 +30,32 @@ fail() {
 [[ -d "$input_dir" ]] || fail "STAR input directory does not exist: $input_dir"
 [[ -d "$output_dir" ]] || fail "AltAnalyze output directory does not exist: $output_dir"
 [[ -s "$sample_file" ]] || fail "AltAnalyze sample manifest is missing: $sample_file"
-[[ -s "$altanalyze_image" ]] || fail "AltAnalyze image is missing: $altanalyze_image"
 [[ "$cores" =~ ^[1-9][0-9]*$ ]] || fail "CORES must be a positive integer: $cores"
 command -v python >/dev/null || fail "python is not available"
-command -v samtools >/dev/null || fail "samtools is not available"
-command -v apptainer >/dev/null || fail "apptainer is not available"
 
 input_dir=$(readlink -f "$input_dir")
 output_dir=$(readlink -f "$output_dir")
+
+analysis_outputs_present() {
+    [[ -s "$output_dir/expected_groups.original.txt" ]] &&
+        [[ -s "$output_dir/altanalyze_output/ExpressionInput/groups.original.txt" ]] &&
+        [[ -s "$output_dir/altanalyze_output/ExpressionInput/counts.original.pruned.txt" ]] &&
+        [[ -s "$output_dir/altanalyze_output/AltResults/AlternativeOutput/Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt" ]]
+}
+
+if analysis_outputs_present; then
+    echo "Existing AltAnalyze outputs found; validating without rerunning AltAnalyze"
+    python "$script_dir/validate_altanalyze_outputs.py" \
+        --output-dir "$output_dir" \
+        --expected-samples 4 \
+        --qc-out "$output_dir/altanalyze_qc.json"
+    echo "AltAnalyze Step 5 completed and validated: $output_dir"
+    exit 0
+fi
+
+[[ -s "$altanalyze_image" ]] || fail "AltAnalyze image is missing: $altanalyze_image"
+command -v samtools >/dev/null || fail "samtools is not available"
+command -v apptainer >/dev/null || fail "apptainer is not available"
 
 runtime_complete() {
     [[ -s "$runtime_dir/EnsMart91/ensembl/Hs/Hs_Ensembl_exon.txt" ]] &&

@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 EVENT_FILENAME = "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt"
-REQUIRED_EVENT_COLUMNS = {"UID", "dPSI", "adjp", "EventAnnotation"}
+REQUIRED_EVENT_COLUMNS = {"UID", "dPSI", "EventAnnotation"}
 
 
 def parse_args():
@@ -65,9 +65,15 @@ def validate_matrix(output_dir, expected_names):
             raise ValueError("AltAnalyze junction-count matrix has no header") from exc
         if len(header) < 2:
             raise ValueError("AltAnalyze junction-count matrix has no sample columns")
-        if header[1:] != expected_names:
+        matrix_names = header[1:]
+        if len(set(matrix_names)) != len(matrix_names):
+            raise ValueError("AltAnalyze matrix sample columns are not unique")
+        if set(matrix_names) != set(expected_names):
+            missing = sorted(set(expected_names).difference(matrix_names))
+            unexpected = sorted(set(matrix_names).difference(expected_names))
             raise ValueError(
-                "AltAnalyze matrix sample columns do not match the ordered groups file"
+                "AltAnalyze matrix sample columns do not match the groups file; "
+                f"missing={missing}, unexpected={unexpected}"
             )
         for line_number, row in enumerate(reader, start=2):
             if not row or not any(row):
@@ -100,7 +106,7 @@ def validate_matrix(output_dir, expected_names):
     return matrix_path, junction_rows, nonzero_rows
 
 
-def validate_events(output_dir):
+def validate_events(output_dir, expected_names):
     event_path = (
         output_dir
         / "altanalyze_output"
@@ -111,11 +117,18 @@ def validate_events(output_dir):
     require_nonempty(event_path, "AltAnalyze event table")
     with event_path.open(newline="") as handle:
         reader = csv.DictReader(handle, delimiter="\t")
-        missing = REQUIRED_EVENT_COLUMNS.difference(reader.fieldnames or [])
+        fieldnames = reader.fieldnames or []
+        missing = REQUIRED_EVENT_COLUMNS.difference(fieldnames)
         if missing:
             raise ValueError(
                 "AltAnalyze event table is missing columns: "
                 + ", ".join(sorted(missing))
+            )
+        missing_samples = set(expected_names).difference(fieldnames)
+        if missing_samples:
+            raise ValueError(
+                "AltAnalyze event table is missing sample columns: "
+                + ", ".join(sorted(missing_samples))
             )
         event_rows = sum(1 for row in reader if any(row.values()))
     if event_rows == 0:
@@ -132,7 +145,7 @@ def run(args):
 
     sample_names = validate_groups(output_dir, args.expected_samples)
     matrix_path, junction_rows, nonzero_rows = validate_matrix(output_dir, sample_names)
-    event_path, event_rows = validate_events(output_dir)
+    event_path, event_rows = validate_events(output_dir, sample_names)
     qc = {
         "status": "PASS",
         "sample_count": len(sample_names),
