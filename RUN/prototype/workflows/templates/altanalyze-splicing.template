@@ -1,0 +1,23 @@
+{samtools}
+{altanalyze}
+
+if ! bash "{project_root}/workflows/scripts/run_altanalyze_splicing.sh" \
+    "{inputdir}" \
+    "{outputdir}" \
+    "{altanalyze_samples}" \
+    "{altanalyze_runtime}" \
+    "$altanalyze" \
+    4
+then
+    echo "ERROR: AltAnalyze splicing analysis failed" >&2
+    exit 1
+fi
+
+if [ ! -s "{outputdir}/altanalyze_qc.json" ] || \
+   [ ! -s "{outputdir}/altanalyze_output/ExpressionInput/counts.original.pruned.txt" ] || \
+   [ ! -s "{outputdir}/altanalyze_output/AltResults/AlternativeOutput/Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt" ]; then
+    echo "ERROR: AltAnalyze Step 5 outputs are incomplete" >&2
+    exit 1
+fi
+
+{touch_output}

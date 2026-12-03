@@ -1,5 +1,5 @@
 Protocol Version 1.5
-valid_queues = transfer
+valid_queues = transfer medium
 
 TASKDEF      = sra-download INLINE
 description  = Download each public SRA object from AWS into cluster scratch and verify its expected size.
@@ -48,3 +48,14 @@ jobgeneration = generate
 sample_file  = control/$PROJECT.samples
 max_bolus    = 6
 inputdir     = sra-fastq
+
+TASKDEF      = altanalyze-splicing INLINE
+description  = Quantify splice junctions and test CORIN versus DMSO with AltAnalyze.
+template     = workflows/templates/altanalyze-splicing.template
+submission_queue = medium
+jobestimate  = H2
+gb_memory    = 16
+processors   = 4
+namepattern  = ignore
+jobgeneration = summary
+inputdir     = star-align
