@@ -1,0 +1,50 @@
+Protocol Version 1.5
+valid_queues = transfer
+
+TASKDEF      = sra-download INLINE
+description  = Download each public SRA object from AWS into cluster scratch and verify its expected size.
+template     = workflows/templates/sra-download.template
+submission_queue = transfer
+jobestimate  = H12
+gb_memory    = 2
+processors   = 1
+namepattern  = ignore
+jobgeneration = generate
+sample_file  = control/$PROJECT.samples
+max_bolus    = 24
+
+TASKDEF      = sra-fastq INLINE
+description  = Validate each downloaded SRA object and convert it to paired compressed FASTQ files.
+template     = workflows/templates/sra-fastq.template
+submission_queue = medium
+jobestimate  = H12
+gb_memory    = 8
+processors   = 8
+namepattern  = ignore
+jobgeneration = generate
+sample_file  = control/$PROJECT.samples
+max_bolus    = 6
+inputdir     = sra-download
+
+TASKDEF      = fastqc INLINE
+template     = workflows/templates/fastqc.template
+jobestimate  = H1
+gb_memory    = 8
+processors   = 4
+namepattern  = *.fastq.gz
+jobgeneration = generate
+sample_file  = control/$PROJECT.samples
+inputdir     = sra-fastq
+
+TASKDEF      = star-align INLINE
+description  = Align paired RNA-seq reads to GRCh38 with STAR two-pass mode and retain splice-junction outputs.
+template     = workflows/templates/star-align.template
+submission_queue = medium
+jobestimate  = H12
+gb_memory    = 72
+processors   = 8
+namepattern  = ignore
+jobgeneration = generate
+sample_file  = control/$PROJECT.samples
+max_bolus    = 6
+inputdir     = sra-fastq

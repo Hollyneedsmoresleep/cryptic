@@ -1,0 +1,23 @@
+for required_tool in python aws; do
+    if ! command -v "$required_tool" >/dev/null 2>&1; then
+        echo "ERROR: required tool is unavailable: $required_tool" >&2
+        exit 1
+    fi
+done
+
+if ! python {project_root}/scripts/sra_s3_pilot.py download \
+    --accession {sample} \
+    --expected-bytes {sample:sra_bytes} \
+    --work-root {outputdir}
+then
+    echo "ERROR: S3 download failed for {sample}" >&2
+    exit 1
+fi
+
+if [ ! -s {outputdir}/{sample}/sra/{sample}.sra ] || \
+   [ ! -s {outputdir}/{sample}/download.json ]; then
+    echo "ERROR: validated SRA outputs are incomplete for {sample}" >&2
+    exit 1
+fi
+
+{touch_output}

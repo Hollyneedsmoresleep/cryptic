@@ -1,0 +1,53 @@
+#!/bin/bash
+#QM Prepared for LSF queue manager
+#BSUB -J cryptic:aspera_benchmark
+#BSUB -cwd /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype
+#BSUB -W 00:30
+#BSUB -o /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype/logs/aspera_benchmark.%J.out
+#BSUB -e /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype/logs/aspera_benchmark.%J.err
+#BSUB -q transfer
+#BSUB -n 1
+#BSUB -M 2
+#BSUB -R rusage[mem=2]
+
+set -euo pipefail
+
+root=/rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype
+out_dir="$root/benchmark/aspera"
+filename=SRR31136642_1.fastq.gz
+expected_bytes=2724555072
+expected_md5=390dc4d6f49ab104740a281cd113a4ad
+remote_path=/vol1/fastq/SRR311/042/SRR31136642/SRR31136642_1.fastq.gz
+
+mkdir -p "$root/logs" "$out_dir"
+rm -f "$out_dir/$filename" "$out_dir/$filename.aspx"
+
+module load ascpclient/4.2.16
+aspera_key=/risapps/rhel7/ascpclient/3.9.8/etc/asperaweb_id_dsa.openssh
+test -r "$aspera_key"
+export ASPERA_SCP_PASS=743128bf-3bf3-45b5-ab14-4602c67f2950
+
+started_epoch=$(date +%s)
+echo "benchmark_started=$(date --iso-8601=seconds)"
+echo "source=era-fasp@fasp.sra.ebi.ac.uk:$remote_path"
+echo "destination=$out_dir/$filename"
+
+ascp -T -P 33001 -l 1g -k 0 -i "$aspera_key" \
+    "era-fasp@fasp.sra.ebi.ac.uk:$remote_path" \
+    "$out_dir/"
+
+finished_epoch=$(date +%s)
+elapsed_seconds=$((finished_epoch - started_epoch))
+actual_bytes=$(stat -c %s "$out_dir/$filename")
+actual_md5=$(md5sum "$out_dir/$filename" | awk '{print $1}')
+bytes_per_second=$((actual_bytes / elapsed_seconds))
+
+echo "benchmark_finished=$(date --iso-8601=seconds)"
+echo "elapsed_seconds=$elapsed_seconds"
+echo "actual_bytes=$actual_bytes"
+echo "bytes_per_second=$bytes_per_second"
+echo "actual_md5=$actual_md5"
+
+test "$actual_bytes" -eq "$expected_bytes"
+test "$actual_md5" = "$expected_md5"
+echo "benchmark_result=PASS"

@@ -1,0 +1,68 @@
+# Raw and downloaded sequencing data
+/sourcedata/
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.sra
+
+# Alignments and derived sequencing files
+*.sam
+*.bam
+*.bai
+*.cram
+*.crai
+*.bed.gz
+*.vcf.gz
+
+# Reference data and indexes
+/RUN/prototype/reference/
+*.fa
+*.fasta
+*.fna
+*.gtf
+*.gtf.gz
+*.gff
+*.gff.gz
+*.fai
+*.dict
+
+# Installed software and environments
+/RUN/prototype/tools/
+.env
+.venv/
+env/
+venv/
+
+# SyQADA runtime and generated output
+/RUN/prototype/[0-9][0-9]-*/
+/RUN/prototype/Management/
+/RUN/prototype/project-tmp/
+/RUN/prototype/.superpowers/
+/RUN/prototype/Automation.log
+/RUN/prototype/*.managed
+/RUN/prototype/*manifest*.tsv
+/RUN/prototype/workflows/templates/multiqc.template
+
+# Scheduler logs and temporary files
+*.log
+*.out
+*.err
+*.tmp
+*.swp
+*~
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Credentials and private keys
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db

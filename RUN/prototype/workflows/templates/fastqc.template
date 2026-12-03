@@ -1,0 +1,31 @@
+{fastqc}
+
+if [ ! -r {inputdir}/{sample}/fastq/{sample:read1} ]; then
+    echo "ERROR: required FASTQ is missing or unreadable: {inputdir}/{sample}/fastq/{sample:read1}" >&2
+    exit 1
+fi
+
+if [ ! -r {inputdir}/{sample}/fastq/{sample:read2} ]; then
+    echo "ERROR: required FASTQ is missing or unreadable: {inputdir}/{sample}/fastq/{sample:read2}" >&2
+    exit 1
+fi
+
+if ! fastqc \
+    --threads 4 \
+    --outdir {outputdir} \
+    {inputdir}/{sample}/fastq/{sample:read1} \
+    {inputdir}/{sample}/fastq/{sample:read2}
+then
+    echo "ERROR: FastQC failed for {sample}" >&2
+    exit 1
+fi
+
+if [ ! -s {outputdir}/{sample}_1_fastqc.html ] || \
+   [ ! -s {outputdir}/{sample}_1_fastqc.zip ] || \
+   [ ! -s {outputdir}/{sample}_2_fastqc.html ] || \
+   [ ! -s {outputdir}/{sample}_2_fastqc.zip ]; then
+    echo "ERROR: FastQC did not create all expected outputs for {sample}" >&2
+    exit 1
+fi
+
+{touch_output}

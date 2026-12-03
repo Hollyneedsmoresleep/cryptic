@@ -1,0 +1,69 @@
+{samtools}
+
+if [ ! -r "{inputdir}/{sample}/fastq/{sample:read1}" ]; then
+    echo "ERROR: required FASTQ is missing or unreadable: {inputdir}/{sample}/fastq/{sample:read1}" >&2
+    exit 1
+fi
+
+if [ ! -r "{inputdir}/{sample}/fastq/{sample:read2}" ]; then
+    echo "ERROR: required FASTQ is missing or unreadable: {inputdir}/{sample}/fastq/{sample:read2}" >&2
+    exit 1
+fi
+
+if [ ! -r "{star_index}/Genome" ] || [ ! -r "{star_index}/SA" ]; then
+    echo "ERROR: STAR index is incomplete or unreadable: {star_index}" >&2
+    exit 1
+fi
+
+if ! "{star}" \
+    --genomeDir "{star_index}" \
+    --runThreadN 8 \
+    --twopassMode Basic \
+    --readFilesIn \
+    "{inputdir}/{sample}/fastq/{sample:read1}" \
+    "{inputdir}/{sample}/fastq/{sample:read2}" \
+    --readFilesCommand zcat \
+    --outFileNamePrefix "{outputdir}/{sample}." \
+    --outSAMtype BAM SortedByCoordinate \
+    --outSAMunmapped Within \
+    --outSAMattributes NH HI AS nM NM MD \
+    --outFilterType BySJout \
+    --outFilterMultimapNmax 20 \
+    --outFilterMismatchNmax 999 \
+    --outFilterMismatchNoverReadLmax 0.04 \
+    --alignSJoverhangMin 8 \
+    --alignSJDBoverhangMin 1 \
+    --alignIntronMin 20 \
+    --alignIntronMax 1000000 \
+    --alignMatesGapMax 1000000 \
+    --limitBAMsortRAM 30000000000 \
+    --quantMode GeneCounts \
+    --outSAMattrRGline ID:{sample} SM:{sample:gsm_accession} PL:ILLUMINA LB:RNA-seq
+then
+    echo "ERROR: STAR alignment failed for {sample}" >&2
+    exit 1
+fi
+
+mv \
+    "{outputdir}/{sample}.Aligned.sortedByCoord.out.bam" \
+    "{outputdir}/{sample}.bam"
+
+if ! samtools quickcheck -v "{outputdir}/{sample}.bam"; then
+    echo "ERROR: STAR produced an invalid BAM for {sample}" >&2
+    exit 1
+fi
+
+if ! samtools index -@ 8 "{outputdir}/{sample}.bam"; then
+    echo "ERROR: samtools failed to index the BAM for {sample}" >&2
+    exit 1
+fi
+
+if [ ! -s "{outputdir}/{sample}.bam" ] || \
+   [ ! -s "{outputdir}/{sample}.bam.bai" ] || \
+   [ ! -s "{outputdir}/{sample}.SJ.out.tab" ] || \
+   [ ! -s "{outputdir}/{sample}.Log.final.out" ]; then
+    echo "ERROR: alignment outputs are incomplete for {sample}" >&2
+    exit 1
+fi
+
+{touch_output}

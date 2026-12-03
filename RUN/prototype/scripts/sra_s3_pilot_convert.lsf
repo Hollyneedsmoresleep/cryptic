@@ -1,0 +1,33 @@
+#!/bin/bash
+#BSUB -J cryptic_sra_s3_pilot
+#BSUB -cwd /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype
+#BSUB -q medium
+#BSUB -W 12:00
+#BSUB -n 8
+#BSUB -M 24
+#BSUB -R "rusage[mem=24]"
+#BSUB -o /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype/logs/sra_s3_pilot.%J.out
+#BSUB -e /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype/logs/sra_s3_pilot.%J.err
+
+set -euo pipefail
+
+project_root=/rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype
+work_root="$project_root/output/sra_s3_pilot"
+
+echo "started_at=$(date --iso-8601=seconds)"
+echo "host=$(hostname)"
+echo "job_id=${LSB_JOBID:-interactive}"
+
+module load sratoolkit/3.4.1
+command -v python
+command -v fasterq-dump
+command -v vdb-validate
+command -v pigz
+
+python "$project_root/scripts/sra_s3_pilot.py" convert \
+    --accession SRR31136636 \
+    --expected-bytes 9726033382 \
+    --work-root "$work_root" \
+    --threads 8
+
+echo "finished_at=$(date --iso-8601=seconds)"

@@ -1,0 +1,26 @@
+#!/bin/bash
+#QM Prepared for LSF queue manager
+#BSUB -J "cryptic:ena_fastq[1-24]%4"
+#BSUB -cwd /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype
+#BSUB -W 48:00
+#BSUB -o /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype/logs/ena_fastq.%J.%I.out
+#BSUB -e /rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype/logs/ena_fastq.%J.%I.err
+#BSUB -q transfer
+#BSUB -n 1
+#BSUB -M 4
+#BSUB -R rusage[mem=4]
+
+set -euo pipefail
+
+root=/rsrch3/scratch/epi/scheet/PROJECTS/GuY/cryptic/RUN/prototype
+mkdir -p "$root/logs" "$root/fastq"
+
+begun="$root/logs/ena_fastq.${LSB_JOBID}.${LSB_JOBINDEX}.begun"
+date +'%Y-%m-%d_%T' > "$begun"
+env >> "$begun"
+hostname >> "$begun"
+
+python "$root/scripts/download_ena_pair.py" \
+    --manifest "$root/fastq_manifest.tsv" \
+    --index "$LSB_JOBINDEX" \
+    --output-dir "$root/fastq"
