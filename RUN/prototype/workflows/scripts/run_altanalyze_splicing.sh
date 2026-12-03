@@ -36,6 +36,9 @@ command -v python >/dev/null || fail "python is not available"
 command -v samtools >/dev/null || fail "samtools is not available"
 command -v apptainer >/dev/null || fail "apptainer is not available"
 
+input_dir=$(readlink -f "$input_dir")
+output_dir=$(readlink -f "$output_dir")
+
 runtime_complete() {
     [[ -s "$runtime_dir/EnsMart91/ensembl/Hs/Hs_Ensembl_exon.txt" ]] &&
         [[ -s "$runtime_dir/EnsMart91/ensembl/Hs/Hs.bed" ]] &&

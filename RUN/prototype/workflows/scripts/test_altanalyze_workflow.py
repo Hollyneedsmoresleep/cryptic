@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 import csv
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 PREPARE_SCRIPT = SCRIPT_DIR / "prepare_altanalyze_inputs.py"
 VALIDATE_SCRIPT = SCRIPT_DIR / "validate_altanalyze_outputs.py"
+RUN_SCRIPT = SCRIPT_DIR / "run_altanalyze_splicing.sh"
 PROJECT_ROOT = SCRIPT_DIR.parents[1]
 
 SAMPLES = [
@@ -264,6 +266,97 @@ class AltAnalyzeSyqadaConfigurationTests(unittest.TestCase):
                 config_keys.add(line.split(":", 1)[0].strip())
         self.assertEqual(placeholders.difference(builtins | config_keys), set())
         self.assertTrue({"samtools", "altanalyze", "altanalyze_samples", "altanalyze_runtime"}.issubset(config_keys))
+
+
+class RunAltAnalyzeSplicingTests(unittest.TestCase):
+    def test_canonicalizes_syqada_relative_paths_before_apptainer_bind(self):
+        self.assertTrue(RUN_SCRIPT.is_file(), f"missing {RUN_SCRIPT}")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "star"
+            output_dir = root / "output"
+            runtime_dir = root / "runtime"
+            sample_file = root / "samples.tsv"
+            image = root / "altanalyze.sif"
+            fake_bin = root / "fake-bin"
+            input_dir.mkdir()
+            output_dir.mkdir()
+            fake_bin.mkdir()
+            (runtime_dir / "EnsMart91" / "ensembl" / "Hs").mkdir(parents=True)
+            (runtime_dir / "Config").mkdir()
+            (runtime_dir / "EnsMart91" / "ensembl" / "Hs" / "Hs_Ensembl_exon.txt").write_text("x\n")
+            (runtime_dir / "EnsMart91" / "ensembl" / "Hs" / "Hs.bed").write_text("x\n")
+            (runtime_dir / "Config" / "ArrayFileInfo.txt").write_text("x\n")
+            image.write_text("image\n")
+            write_samples(sample_file)
+            for row in SAMPLES:
+                (input_dir / f"{row['srr']}.bam").write_bytes(b"bam\n")
+                (input_dir / f"{row['srr']}.bam.bai").write_bytes(b"bai\n")
+
+            fake_samtools = fake_bin / "samtools"
+            fake_samtools.write_text("#!/usr/bin/env bash\nexit 0\n")
+            fake_samtools.chmod(0o755)
+            fake_apptainer = fake_bin / "apptainer"
+            fake_apptainer.write_text(
+                """#!/usr/bin/env python
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+bind_specs = [args[index + 1] for index, arg in enumerate(args[:-1]) if arg == "--bind"]
+output_dir = None
+for spec in bind_specs:
+    parts = spec.split(":")
+    if len(parts) < 2 or not Path(parts[0]).is_absolute() or not Path(parts[1]).is_absolute():
+        print(f"non-absolute bind: {spec}", file=sys.stderr)
+        sys.exit(42)
+    if parts[1] == "/mnt":
+        output_dir = Path(parts[0])
+if output_dir is None:
+    print("missing output bind", file=sys.stderr)
+    sys.exit(43)
+
+groups = (output_dir / "expected_groups.original.txt").read_text()
+expression = output_dir / "altanalyze_output" / "ExpressionInput"
+events = output_dir / "altanalyze_output" / "AltResults" / "AlternativeOutput"
+expression.mkdir(parents=True)
+events.mkdir(parents=True)
+(expression / "groups.original.txt").write_text(groups)
+sample_names = [line.split("\\t", 1)[0] for line in groups.splitlines()]
+(expression / "counts.original.pruned.txt").write_text(
+    "UID\\t" + "\\t".join(sample_names) + "\\n"
+    "ENSG00000000457:E12.1-E13.1\\t58\\t66\\t71\\t92\\n"
+)
+(events / "Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt").write_text(
+    "UID\\tdPSI\\tadjp\\tEventAnnotation\\n"
+    "ENSG00000000457:E12.1-E13.1|x\\t0.25\\t0.01\\tcassette-exon\\n"
+)
+"""
+            )
+            fake_apptainer.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env['PATH']}"
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(RUN_SCRIPT),
+                    "star",
+                    "output",
+                    str(sample_file),
+                    str(runtime_dir),
+                    str(image),
+                    "4",
+                ],
+                cwd=root,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            qc = json.loads((output_dir / "altanalyze_qc.json").read_text())
+            self.assertEqual(qc["status"], "PASS")
 
 
 if __name__ == "__main__":
