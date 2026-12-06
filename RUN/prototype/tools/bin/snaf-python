@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+source /etc/profile.d/modules.sh
+set -u
+module load snaf/0.7.0 >/dev/null 2>&1
+eval "$(/risapps/rhel8/miniforge3/24.5.0-0/bin/conda shell.bash hook)"
+conda activate snaf-0.7.0
+unset PYTHONHOME PYTHONPATH
+export PYTHONNOUSERSITE=1
+export PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
+
+: "${SNAFDATADIR:?SNAF module did not define SNAFDATADIR}"
+[[ -d "$SNAFDATADIR" && -r "$SNAFDATADIR" ]] || {
+    printf 'SNAF reference data is missing or unreadable: %s\n' "$SNAFDATADIR" >&2
+    exit 1
+}
+
+python_exe=$(command -v python)
+[[ "$python_exe" == /risapps/rhel8/miniforge3/24.5.0-0/envs/snaf-0.7.0/* ]] || {
+    printf 'unexpected SNAF Python: %s\n' "$python_exe" >&2
+    exit 1
+}
+
+snaf_source=$("$python_exe" -c \
+    'import importlib.util; spec = importlib.util.find_spec("snaf"); print(next(iter(spec.submodule_search_locations)))')
+[[ -d "$snaf_source" && -r "$snaf_source" ]] || {
+    printf 'SNAF Python package is missing or unreadable: %s\n' "$snaf_source" >&2
+    exit 1
+}
+
+snaf_runtime_parent=${TMPDIR:-/tmp}
+snaf_runtime=$(mktemp -d "${snaf_runtime_parent%/}/snaf-python.XXXXXX")
+trap 'rm -rf -- "$snaf_runtime"' EXIT
+cp -a "$snaf_source" "$snaf_runtime/snaf"
+chmod -R u+rwX "$snaf_runtime/snaf"
+export PYTHONPATH="$snaf_runtime"
+
+"$python_exe" "$@"

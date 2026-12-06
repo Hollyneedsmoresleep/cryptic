@@ -1,0 +1,22 @@
+if ! python "{project_root}/workflows/scripts/filter_corin_junctions.py" \
+    --altanalyze-dir "{inputdir}" \
+    --samples "{altanalyze_samples}" \
+    --output-dir "{outputdir}" \
+    --min-delta-psi "{corin_min_delta_psi}"
+then
+    echo "ERROR: CORIN junction filtering failed" >&2
+    exit 1
+fi
+
+for required_output in \
+    corin_induced_junction_counts.tsv \
+    corin_induced_events.tsv \
+    corin_filter_qc.json
+do
+    if [ ! -s "{outputdir}/$required_output" ]; then
+        echo "ERROR: CORIN junction filter output is missing: $required_output" >&2
+        exit 1
+    fi
+done
+
+{touch_output}

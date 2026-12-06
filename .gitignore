@@ -66,3 +66,6 @@ id_ed25519*
 # Operating-system metadata
 .DS_Store
 Thumbs.db
+
+# Isolated Codex feature worktrees
+/.worktrees/

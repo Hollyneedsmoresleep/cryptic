@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+source /etc/profile.d/modules.sh
+module load optitype/1.3.5 >/dev/null 2>&1
+
+PS1="${PS1-}"
+eval "$(/risapps/rhel8/miniforge3/24.5.0-0/bin/conda shell.bash hook)"
+conda activate optitype-1.3.5
+set -u
+unset PYTHONHOME PYTHONPATH
+
+optitype_exe=$(command -v OptiTypePipeline.py)
+case "$optitype_exe" in
+    /risapps/rhel8/miniforge3/24.5.0-0/envs/optitype-1.3.5/*) ;;
+    *)
+        printf 'unexpected OptiType executable: %s\n' "$optitype_exe" >&2
+        exit 1
+        ;;
+esac
+
+exec "$optitype_exe" "$@"

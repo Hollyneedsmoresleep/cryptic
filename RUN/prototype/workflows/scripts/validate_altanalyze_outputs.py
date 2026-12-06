@@ -17,6 +17,7 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Validate AltAnalyze Step 5 outputs.")
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--expected-samples", required=True, type=int)
+    parser.add_argument("--expected-comparisons", required=True, type=int)
     parser.add_argument("--qc-out", required=True, type=Path)
     return parser.parse_args()
 
@@ -45,6 +46,114 @@ def validate_groups(output_dir, expected_samples):
     if len(set(names)) != len(names):
         raise ValueError("AltAnalyze group sample names are not unique")
     return names
+
+
+def validate_comparisons(output_dir, expected_comparisons):
+    expected_path = output_dir / "expected_comps.original.txt"
+    actual_path = (
+        output_dir / "altanalyze_output" / "ExpressionInput" / "comps.original.txt"
+    )
+    manifest_path = output_dir / "samples.altanalyze.tsv"
+    require_nonempty(expected_path, "expected AltAnalyze comparisons file")
+    require_nonempty(actual_path, "AltAnalyze comparisons file")
+    require_nonempty(manifest_path, "copied AltAnalyze sample manifest")
+
+    expected_text = expected_path.read_text()
+    actual_text = actual_path.read_text()
+    if expected_text != actual_text:
+        raise ValueError(
+            "AltAnalyze comparisons do not match the approved CORIN-to-DMSO design"
+        )
+
+    comparisons = []
+    for line_number, line in enumerate(actual_text.splitlines(), start=1):
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) != 2 or not all(fields):
+            raise ValueError(
+                f"AltAnalyze comparison line {line_number} must contain two group IDs"
+            )
+        comparisons.append(tuple(fields))
+    if len(comparisons) != expected_comparisons:
+        raise ValueError(
+            f"AltAnalyze has {len(comparisons)} comparisons; "
+            f"expected {expected_comparisons}"
+        )
+    if len(set(comparisons)) != len(comparisons):
+        raise ValueError("AltAnalyze comparisons are not unique")
+
+    with manifest_path.open(newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        required = {"group_id", "group", "treatment", "cell_line"}
+        missing = required.difference(reader.fieldnames or [])
+        if missing:
+            raise ValueError(
+                "copied AltAnalyze manifest is missing columns: "
+                + ", ".join(sorted(missing))
+            )
+        group_design = {}
+        for row in reader:
+            design = (row["treatment"], row["cell_line"], row["group"])
+            previous = group_design.setdefault(row["group_id"], design)
+            if previous != design:
+                raise ValueError(
+                    f"AltAnalyze group {row['group_id']} has inconsistent design labels"
+                )
+
+    expected_group_count = expected_comparisons * 2
+    if len(group_design) != expected_group_count:
+        raise ValueError(
+            f"AltAnalyze manifest has {len(group_design)} groups; "
+            f"expected {expected_group_count}"
+        )
+    referenced_groups = {group_id for pair in comparisons for group_id in pair}
+    if referenced_groups != set(group_design):
+        missing = sorted(set(group_design).difference(referenced_groups))
+        unexpected = sorted(referenced_groups.difference(group_design))
+        raise ValueError(
+            "AltAnalyze comparisons do not reference each manifest group exactly once; "
+            f"missing={missing}, unexpected={unexpected}"
+        )
+
+    for corin_group, dmso_group in comparisons:
+        if corin_group not in group_design or dmso_group not in group_design:
+            raise ValueError(
+                f"AltAnalyze comparison references an unknown group: "
+                f"{corin_group} vs {dmso_group}"
+            )
+        corin_treatment, corin_cell_line, _ = group_design[corin_group]
+        dmso_treatment, dmso_cell_line, _ = group_design[dmso_group]
+        if corin_treatment != "corin" or dmso_treatment != "DMSO":
+            raise ValueError(
+                "AltAnalyze comparison direction must be CORIN first and DMSO second; "
+                f"found {corin_group}({corin_treatment}) vs "
+                f"{dmso_group}({dmso_treatment})"
+            )
+        if corin_cell_line != dmso_cell_line:
+            raise ValueError(
+                "AltAnalyze comparison crosses cell lines: "
+                f"{corin_cell_line} vs {dmso_cell_line}"
+            )
+    return comparisons, group_design
+
+
+def validate_comparison_outputs(output_dir, comparisons, group_design):
+    comparison_dir = (
+        output_dir
+        / "altanalyze_output"
+        / "AltResults"
+        / "AlternativeOutput"
+        / "Events-dPSI_0.1_rawp"
+    )
+    paths = []
+    for corin_group, dmso_group in comparisons:
+        corin_label = group_design[corin_group][2]
+        dmso_label = group_design[dmso_group][2]
+        path = comparison_dir / f"PSI.{corin_label}_vs_{dmso_label}.txt"
+        require_nonempty(path, "AltAnalyze comparison-specific event table")
+        paths.append(path)
+    return paths
 
 
 def validate_matrix(output_dir, expected_names):
@@ -140,16 +249,31 @@ def run(args):
     output_dir = args.output_dir.resolve()
     if args.expected_samples < 1:
         raise ValueError("--expected-samples must be positive")
+    if args.expected_comparisons < 1:
+        raise ValueError("--expected-comparisons must be positive")
     if not output_dir.is_dir():
         raise NotADirectoryError(f"AltAnalyze output directory does not exist: {output_dir}")
 
     sample_names = validate_groups(output_dir, args.expected_samples)
+    comparisons, group_design = validate_comparisons(
+        output_dir, args.expected_comparisons
+    )
+    comparison_paths = validate_comparison_outputs(
+        output_dir, comparisons, group_design
+    )
     matrix_path, junction_rows, nonzero_rows = validate_matrix(output_dir, sample_names)
     event_path, event_rows = validate_events(output_dir, sample_names)
     qc = {
         "status": "PASS",
         "sample_count": len(sample_names),
         "sample_names": sample_names,
+        "comparison_count": len(comparisons),
+        "group_count": len(group_design),
+        "comparisons": [
+            {"corin_group_id": corin, "dmso_group_id": dmso}
+            for corin, dmso in comparisons
+        ],
+        "comparison_outputs": [str(path) for path in comparison_paths],
         "junction_rows": junction_rows,
         "nonzero_junction_rows": nonzero_rows,
         "event_rows": event_rows,

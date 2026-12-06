@@ -7,7 +7,7 @@ if ! bash "{project_root}/workflows/scripts/run_altanalyze_splicing.sh" \
     "{altanalyze_samples}" \
     "{altanalyze_runtime}" \
     "$altanalyze" \
-    4
+    8
 then
     echo "ERROR: AltAnalyze splicing analysis failed" >&2
     exit 1

@@ -1,0 +1,31 @@
+export HDF5_USE_FILE_LOCKING=FALSE
+export PYTHONUNBUFFERED=1
+
+if ! "{snaf_python}" "{project_root}/workflows/scripts/run_snaf_neoantigen.py" \
+    --junction-matrix "{corin_filter_output}/corin_induced_junction_counts.tsv" \
+    --optitype-dir "{inputdir}" \
+    --samples "{altanalyze_samples}" \
+    --optitype-samples "{optitype_samples}" \
+    --snaf-data "{snaf_data}" \
+    --netmhcpan "{netmhcpan}" \
+    --output-dir "{outputdir}" \
+    --cores 8
+then
+    echo "ERROR: SNAF neoantigen prediction failed" >&2
+    exit 1
+fi
+
+for required_output in \
+    hla_assignments.json \
+    hla_assignments.tsv \
+    after_prediction.p \
+    T_candidates/T_antigen_candidates_all.txt \
+    snaf_qc.json
+do
+    if [ ! -s "{outputdir}/$required_output" ]; then
+        echo "ERROR: required SNAF output is missing: $required_output" >&2
+        exit 1
+    fi
+done
+
+{touch_output}

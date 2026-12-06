@@ -35,19 +35,26 @@ command -v python >/dev/null || fail "python is not available"
 
 input_dir=$(readlink -f "$input_dir")
 output_dir=$(readlink -f "$output_dir")
+sample_file=$(readlink -f "$sample_file")
 
 analysis_outputs_present() {
     [[ -s "$output_dir/expected_groups.original.txt" ]] &&
+        [[ -s "$output_dir/expected_comps.original.txt" ]] &&
+        [[ -s "$output_dir/samples.altanalyze.tsv" ]] &&
         [[ -s "$output_dir/altanalyze_output/ExpressionInput/groups.original.txt" ]] &&
+        [[ -s "$output_dir/altanalyze_output/ExpressionInput/comps.original.txt" ]] &&
         [[ -s "$output_dir/altanalyze_output/ExpressionInput/counts.original.pruned.txt" ]] &&
         [[ -s "$output_dir/altanalyze_output/AltResults/AlternativeOutput/Hs_RNASeq_top_alt_junctions-PSI_EventAnnotation.txt" ]]
 }
 
 if analysis_outputs_present; then
+    cmp -s "$sample_file" "$output_dir/samples.altanalyze.tsv" ||
+        fail "existing AltAnalyze outputs do not match the active sample manifest"
     echo "Existing AltAnalyze outputs found; validating without rerunning AltAnalyze"
     python "$script_dir/validate_altanalyze_outputs.py" \
         --output-dir "$output_dir" \
-        --expected-samples 4 \
+        --expected-samples 24 \
+        --expected-comparisons 6 \
         --qc-out "$output_dir/altanalyze_qc.json"
     echo "AltAnalyze Step 5 completed and validated: $output_dir"
     exit 0
@@ -90,24 +97,26 @@ python "$script_dir/prepare_altanalyze_inputs.py" \
 
 shopt -s nullglob
 bams=("$output_dir"/bam/*.bam)
-[[ ${#bams[@]} -eq 4 ]] || fail "expected 4 prepared BAMs; found ${#bams[@]}"
+[[ ${#bams[@]} -eq 24 ]] || fail "expected 24 prepared BAMs; found ${#bams[@]}"
 for bam in "${bams[@]}"; do
     [[ -s "$bam.bai" ]] || fail "BAM index is missing: $bam.bai"
     samtools quickcheck -v "$bam"
 done
 
 echo "Running AltAnalyze on ${#bams[@]} BAMs with $cores cores"
-apptainer run \
+apptainer exec \
     --pwd /mnt \
     --bind "$output_dir:/mnt" \
     --bind "$input_dir:$input_dir:ro" \
+    --bind "$script_dir:/workflow:ro" \
     --bind "$runtime_dir/EnsMart91:/usr/src/app/altanalyze/AltDatabase/EnsMart91" \
     --bind "$runtime_dir/Config:/usr/src/app/altanalyze/Config" \
-    "$altanalyze_image" identify bam "$cores"
+    "$altanalyze_image" bash /workflow/run_altanalyze_core.sh "$cores"
 
 python "$script_dir/validate_altanalyze_outputs.py" \
     --output-dir "$output_dir" \
-    --expected-samples 4 \
+    --expected-samples 24 \
+    --expected-comparisons 6 \
     --qc-out "$output_dir/altanalyze_qc.json"
 
 echo "AltAnalyze Step 5 completed and validated: $output_dir"

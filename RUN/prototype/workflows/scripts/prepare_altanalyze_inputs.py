@@ -10,6 +10,7 @@ from pathlib import Path
 
 REQUIRED_COLUMNS = {
     "sample",
+    "cell_line",
     "group_id",
     "group",
     "treatment",
@@ -17,7 +18,9 @@ REQUIRED_COLUMNS = {
     "srr",
     "gsm",
 }
-EXPECTED_GROUPS = [("1", "exp"), ("2", "ctl"), ("1", "exp"), ("2", "ctl")]
+CELL_LINES = ("451Lu", "1205Lu", "WM793", "SKMEL5", "SKMEL24", "SKMEL28")
+EXPECTED_SAMPLE_COUNT = 24
+EXPECTED_COMPARISONS = tuple((str(index), str(index + 1)) for index in range(1, 12, 2))
 
 
 def parse_args():
@@ -47,20 +50,52 @@ def read_samples(path):
             )
         rows = list(reader)
 
-    if len(rows) != 4:
-        raise ValueError(f"AltAnalyze Step 5 requires exactly 4 samples; found {len(rows)}")
+    if len(rows) != EXPECTED_SAMPLE_COUNT:
+        raise ValueError(
+            f"AltAnalyze Step 5 requires exactly {EXPECTED_SAMPLE_COUNT} samples; "
+            f"found {len(rows)}"
+        )
     if len({row["sample"] for row in rows}) != len(rows):
         raise ValueError("sample names must be unique")
     if len({row["srr"] for row in rows}) != len(rows):
         raise ValueError("SRR accessions must be unique")
-    if [row["sample"] for row in rows] != sorted(row["sample"] for row in rows):
-        raise ValueError("samples must be ordered by the numeric sample-name prefix")
+    if len({row["gsm"] for row in rows}) != len(rows):
+        raise ValueError("GSM accessions must be unique")
 
-    groups = [(row["group_id"], row["group"]) for row in rows]
-    if groups != EXPECTED_GROUPS:
-        raise ValueError(
-            "AltAnalyze samples must alternate 1/exp and 2/ctl in sorted order"
+    for cell_index, cell_line in enumerate(CELL_LINES):
+        corin_group_id = str(2 * cell_index + 1)
+        dmso_group_id = str(2 * cell_index + 2)
+        expected_rows = (
+            ("corin", "1", corin_group_id),
+            ("DMSO", "1", dmso_group_id),
+            ("corin", "2", corin_group_id),
+            ("DMSO", "2", dmso_group_id),
         )
+        for offset, (treatment, replicate, group_id) in enumerate(expected_rows):
+            row_index = cell_index * 4 + offset
+            row = rows[row_index]
+            expected_sample = (
+                f"{row_index + 1:02d}_{cell_line}_{treatment}_{replicate}"
+            )
+            expected = {
+                "sample": expected_sample,
+                "cell_line": cell_line,
+                "group_id": group_id,
+                "group": f"{cell_line}_{treatment}",
+                "treatment": treatment,
+                "replicate": replicate,
+            }
+            mismatches = [
+                f"{key}={row[key]!r} (expected {value!r})"
+                for key, value in expected.items()
+                if row[key] != value
+            ]
+            if mismatches:
+                raise ValueError(
+                    "sample manifest does not match the approved 24-sample "
+                    f"cohort design at row {row_index + 2}: "
+                    + "; ".join(mismatches)
+                )
     return rows
 
 
@@ -86,7 +121,11 @@ def run(args):
         raise NotADirectoryError(f"STAR input directory does not exist: {input_dir}")
     if not output_dir.is_dir():
         raise NotADirectoryError(f"AltAnalyze output directory does not exist: {output_dir}")
-    for generated in (output_dir / "altanalyze_output", output_dir / "bed"):
+    for generated in (
+        output_dir / "altanalyze_output",
+        output_dir / "bed",
+        output_dir / "bam",
+    ):
         if generated.exists():
             raise FileExistsError(
                 f"refusing to overwrite prior AltAnalyze output: {generated}"
@@ -108,6 +147,9 @@ def run(args):
         )
 
     (output_dir / "expected_groups.original.txt").write_text("".join(group_lines))
+    (output_dir / "expected_comps.original.txt").write_text(
+        "".join(f"{corin}\t{dmso}\n" for corin, dmso in EXPECTED_COMPARISONS)
+    )
     shutil.copyfile(args.samples, output_dir / "samples.altanalyze.tsv")
     print(f"Prepared {len(rows)} ordered BAMs in {bam_dir}")
 

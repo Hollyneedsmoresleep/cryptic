@@ -1,0 +1,48 @@
+read1="{inputdir}/{sample:srr}/fastq/{sample:srr}_1.fastq.gz"
+read2="{inputdir}/{sample:srr}/fastq/{sample:srr}_2.fastq.gz"
+sample_dir="{outputdir}/{sample}"
+
+for fastq in "$read1" "$read2"
+do
+    if [ ! -r "$fastq" ]; then
+        echo "ERROR: required FASTQ is missing or unreadable: $fastq" >&2
+        exit 1
+    fi
+done
+
+mkdir -p "$sample_dir"
+
+if ! {optitype} \
+    --input "$read1" "$read2" \
+    --rna \
+    --outdir "{outputdir}/{sample}" \
+    --prefix "{sample}"
+then
+    echo "ERROR: OptiType HLA inference failed for {sample}" >&2
+    exit 1
+fi
+
+result_tsv="$sample_dir/{sample}_result.tsv"
+if [ ! -s "$result_tsv" ]; then
+    echo "ERROR: OptiType result is missing for {sample}: $result_tsv" >&2
+    exit 1
+fi
+
+if ! python "{project_root}/workflows/scripts/validate_optitype_result.py" \
+    --result "$result_tsv" \
+    --sample "{sample}" \
+    --output-dir "$sample_dir"
+then
+    echo "ERROR: OptiType result validation failed for {sample}" >&2
+    exit 1
+fi
+
+for required_output in hla_call.json hla_call.tsv
+do
+    if [ ! -s "$sample_dir/$required_output" ]; then
+        echo "ERROR: normalized HLA output is missing for {sample}: $required_output" >&2
+        exit 1
+    fi
+done
+
+{touch_output}
